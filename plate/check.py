@@ -35,6 +35,13 @@ def check(doc, verbose=True, scale=1.0):
     sysm = doc.sys
     unit = sysm.space_unit
     layers = doc.all_layers()
+    # Thresholds live on the system, because "correct" differs by brief: a
+    # centred brand wants balance held hard, an editorial layout is
+    # deliberately asymmetric. The module constants are only the defaults.
+    R = dict(max_families=MAX_FAMILIES, max_sizes=MAX_SIZES, max_fills=MAX_FILLS,
+             min_body_px=MIN_BODY_PX, min_lc_body=MIN_LC_BODY, min_lc_large=MIN_LC_LARGE,
+             deadband_fraction=0.16, balance_tolerance=0.14, balance_level="info")
+    R.update(getattr(sysm, "rules", None) or {})
 
     # one render, used for every pixel-level test
     canvas = doc.render(scale=scale, finish=False)
@@ -75,7 +82,7 @@ def check(doc, verbose=True, scale=1.0):
         bg = (sub * ring[..., None]).sum(axis=(0, 1)) / max(1e-6, ring.sum())
         fg = _c.parse(sysm.colour(L.fill) if isinstance(L.fill, str) else "#000")
         lc = abs(_c.lc(fg[:3], tuple(bg)))
-        need = MIN_LC_LARGE if size_px >= 28 else MIN_LC_BODY
+        need = R["min_lc_large"] if size_px >= 28 else R["min_lc_body"]
         if lc < need:
             f.append(_finding(
                 "fail" if lc < need - 15 else "warn", "contrast",
@@ -139,8 +146,8 @@ def check(doc, verbose=True, scale=1.0):
             fams.add((L.font.family, L.font.weight) if L.font else ("?", 0))
             sz = float(L.meta.get("fitted", sysm.size(L.size) if isinstance(L.size, str) else L.size))
             sizes.add(round(sz))
-            if sz < MIN_BODY_PX:
-                f.append(_finding("fail", "tiny", f"text {L.name!r} is {sz:.0f}px; under {MIN_BODY_PX:g}px is unreadable", L.name))
+            if sz < R["min_body_px"]:
+                f.append(_finding("fail", "tiny", f"text {L.name!r} is {sz:.0f}px; under {R['min_body_px']:g}px is unreadable", L.name))
             lines = L.meta.get("lines") or []
             if len(lines) > 1 and len(lines[-1].split()) == 1 and len(lines[-1]) <= 6:
                 f.append(_finding("warn", "widow", f"text {L.name!r} ends on a one-word line ({lines[-1]!r})", L.name))
@@ -152,18 +159,18 @@ def check(doc, verbose=True, scale=1.0):
         if isinstance(L.fill, str):
             fills.add(L.fill)
     families = {a for a, _w in fams}
-    if len(families) > MAX_FAMILIES:
+    if len(families) > R["max_families"]:
         f.append(_finding("warn", "drift.font",
                           f"{len(families)} type families on one page ({', '.join(sorted(families))}); "
-                          f"{MAX_FAMILIES} is the usual ceiling"))
-    if len(sizes) > MAX_SIZES:
+                          f"{R['max_families']} is the usual ceiling"))
+    if len(sizes) > R["max_sizes"]:
         f.append(_finding("warn", "drift.size",
                           f"{len(sizes)} distinct type sizes ({', '.join(str(s) for s in sorted(sizes))}); "
-                          f"a scale normally shows {MAX_SIZES} or fewer on one page"))
-    if len(fills) > MAX_FILLS:
+                          f"a scale normally shows {R['max_sizes']} or fewer on one page"))
+    if len(fills) > R["max_fills"]:
         f.append(_finding("warn", "drift.colour",
                           f"{len(fills)} distinct fills ({', '.join(sorted(fills))}); "
-                          f"over {MAX_FILLS} usually means the palette slipped"))
+                          f"over {R['max_fills']} usually means the palette slipped"))
 
     # --- off-system values --------------------------------------------------
     known = set(sysm.palette)
@@ -218,7 +225,7 @@ def check(doc, verbose=True, scale=1.0):
             else:
                 run = 0
         H_doc = srgb.shape[0]
-        if best > 0.16 * H_doc:
+        if best > R["deadband_fraction"] * H_doc:
             f.append(_finding("warn", "deadband",
                               f"an empty band {best / scale:.0f}px tall "
                               f"({best / H_doc * 100:.0f}% of the page) runs across the layout at "
@@ -227,10 +234,12 @@ def check(doc, verbose=True, scale=1.0):
         cols = ink.mean(axis=0)
         if cols.sum() > 1e-6:
             cx = float((cols * np.arange(len(cols))).sum() / cols.sum()) / len(cols)
-            if abs(cx - 0.5) > 0.14:
-                f.append(_finding("info", "balance",
-                                  f"the weight of the page sits at {cx * 100:.0f}% across; "
-                                  f"well off centre without a counterweight reads as unfinished"))
+            tol = R["balance_tolerance"]
+            if abs(cx - 0.5) > tol:
+                f.append(_finding(R["balance_level"], "balance",
+                                  f"the weight of the page sits at {cx * 100:.0f}% across, "
+                                  f"outside the {(0.5 - tol) * 100:.0f}-{(0.5 + tol) * 100:.0f}% "
+                                  f"this system allows"))
 
     # --- empty page / overlap ----------------------------------------------
     alpha_cover = float((canvas[..., 3] > 0.01).mean())

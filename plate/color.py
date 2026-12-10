@@ -286,13 +286,20 @@ def harmony(seed, scheme="analogous", n=3) -> list:
 
 
 def is_flat_safe(c) -> bool:
-    """True if a colour is safe for flat-colour work: not pure black or white,
-    not fully saturated. Those three are the quickest way to look amateur."""
+    """True if a colour is safe for flat-colour work.
+
+    What makes flat work look unfinished is not vividness, it is a colour
+    nobody chose: a channel left at FF with another left at 00. That catches
+    every corner of the sRGB cube - #ff0000, #00ff00, #ffff00 and the rest -
+    plus pure black and pure white, and it leaves considered brand colours
+    alone. Briz red #E72E08 is 0.965 sRGB saturation and perfectly fine; an
+    earlier saturation threshold here wrongly condemned it, and a
+    distance-from-pure-red test condemned it too, because a good brand red
+    really is near red. Asking "did someone type FF and 00" separates the two.
+    """
     r, g, b, _ = parse(c)
-    L, C, _h = to_oklch(c)
-    if max(r, g, b) >= 0.995 and min(r, g, b) >= 0.995:
-        return False
+    if min(r, g, b) >= 0.995:
+        return False                      # pure white
     if max(r, g, b) <= 0.02:
-        return False
-    sat = 0.0 if max(r, g, b) <= 0 else (max(r, g, b) - min(r, g, b)) / max(r, g, b)
-    return C <= 0.33 and sat <= 0.92
+        return False                      # pure black
+    return not (max(r, g, b) >= 0.98 and min(r, g, b) <= 0.02)

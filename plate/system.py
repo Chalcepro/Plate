@@ -82,6 +82,15 @@ class System:
                        "lg": space * 4, "xl": space * 7, "pill": 9999.0}
         self.palette = dict(palette or self.default_palette())
         self.smooth = 4.2          # squircle exponent used by default
+        # What check() treats as a fault. Tunable because "correct" differs by
+        # brief: a centred brand wants balance held hard, an editorial layout
+        # is deliberately asymmetric.
+        self.rules = dict(
+            max_families=2, max_sizes=5, max_fills=6,
+            min_body_px=11.0, min_lc_body=60.0, min_lc_large=45.0,
+            deadband_fraction=0.16,
+            balance_tolerance=0.14, balance_level="info",
+        )
 
     # -- scales -------------------------------------------------------------
     def _build_type(self):
@@ -112,7 +121,7 @@ class System:
 
     @classmethod
     def from_brand(cls, accent, bg=None, fg=None, name="editorial", width=1080,
-                   height=1350, **kw):
+                   height=1350, neutral_hue=None, **kw):
         """Build a whole coherent palette from one brand colour, in OKLCH.
 
         Tints and shades are taken at even perceptual lightness and the neutrals
@@ -120,19 +129,24 @@ class System:
         looking like a brand colour dropped onto stock grey.
         """
         s = cls.preset(name, width, height, **kw)
-        s.set_accent(accent, bg=bg, fg=fg)
+        s.set_accent(accent, bg=bg, fg=fg, neutral_hue=neutral_hue)
         return s
 
-    def set_accent(self, accent, bg=None, fg=None):
+    def set_accent(self, accent, bg=None, fg=None, neutral_hue=None):
+        """neutral_hue: the hue the papers and inks lean towards, if it is not
+        the accent's own. Real brands often pair a red with a golden cream
+        rather than a pink one, and tying the neutrals to the accent hue cannot
+        express that."""
         L, C, h = _c.to_oklch(accent)
         tones = _c.tonal(accent)
         self.palette["accent"] = _c.hexs(accent)
         self.palette["accent.soft"] = _c.hexs(tones[2])
         self.palette["accent.fg"] = _c.hexs(_c.best_on(accent, ("#ffffff", "#15181d")))
+        nh = h if neutral_hue is None else float(neutral_hue)
         if bg is None:
-            bg = _c.from_oklch(0.965, min(0.012, C * 0.08), h)
+            bg = _c.from_oklch(0.965, min(0.012, C * 0.08), nh)
         if fg is None:
-            fg = _c.from_oklch(0.21, min(0.03, C * 0.12), h)
+            fg = _c.from_oklch(0.21, min(0.03, C * 0.12), nh)
         self.palette["bg"] = _c.hexs(bg)
         self.palette["surface"] = _c.hexs(_c.with_l(bg, 0.995))
         self.palette["surface.sunk"] = _c.hexs(_c.with_l(bg, 0.925))
