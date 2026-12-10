@@ -47,6 +47,15 @@ class Face:
             if path else fontindex.find(family, weight, italic)
         self.path = rec["path"]
         self.index = rec.get("index", 0)
+        # Cut a static instance at the asked-for weight. static_instance returns
+        # the path unchanged for a normal static font, so this is unconditional:
+        # relying on the index's `variable` flag missed the case where a caller
+        # passes an explicit path and there is no index record to consult.
+        inst = fontindex.static_instance(self.path, weight, self.index)
+        self.variable = inst != self.path
+        if self.variable:
+            self.path, self.index = inst, 0
+            rec = dict(rec, weight=weight)
         self.family = rec["family"]
         self.weight = rec["weight"]
         self.italic = rec["italic"]

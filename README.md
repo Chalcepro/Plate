@@ -92,11 +92,23 @@ Everything on the real render, never on the intent:
 | `layer.py` / `doc.py` | the named layer tree |
 | `check.py` | the oracle |
 
+## Variable fonts and woff2
+
+Pillow renders a variable font at its default instance, so a family shipping as
+one variable file would be stuck at Regular for ever - no bold headline. Plate
+instead cuts a static instance at the weight you asked for (fontTools
+`varLib.instancer`) and caches it in `~/.plate/instances`. First cut of a large
+family costs about five seconds; afterwards it loads in 0.07s.
+
+woff2 is brotli-compressed by definition, so `pip install brotli` is the only
+way to open one. With brotli present Plate indexes
+`Documents/github/ProtoJam/public/fonts` as well - 431 faces across 201
+families, Hanken Grotesk among them - decompressing each to a cached ttf.
+Without it those files are skipped and the index says so.
+
 ## Known limits
 
-- Variable fonts render at their default instance; Plate prefers static faces.
-- woff2 needs `pip install brotli`, which would unlock the 201 families in
-  ProtoJam's font folder. Without it only installed system fonts are available.
 - No font fallback: a glyph the chosen face lacks is skipped, not substituted.
 - Shaping is Latin-only. Arabic, Devanagari and similar need real shaping.
 - PSD is not written; ORA is.
+- `check()` renders the page once at full size, about 1.5s for 1080x1350.

@@ -8,13 +8,47 @@ import json
 import os
 import sys
 
-CACHE = os.path.join(os.path.expanduser("~"), ".plate", "fonts.json")
+HOME = os.path.join(os.path.expanduser("~"), ".plate")
+CACHE = os.path.join(HOME, "fonts.json")
+WOFF2_CACHE = os.path.join(HOME, "woff2")
 DIRS = [
     r"C:\Windows\Fonts",
     os.path.join(os.environ.get("LOCALAPPDATA", ""), "Microsoft", "Windows", "Fonts"),
+    os.path.expanduser(r"~/Documents/github/ProtoJam/public/fonts"),
     "/usr/share/fonts", "/Library/Fonts", os.path.expanduser("~/.fonts"),
 ]
 EXTS = (".ttf", ".otf", ".ttc", ".otc")
+WOFF2_EXT = ".woff2"
+
+
+def have_brotli() -> bool:
+    """woff2 is brotli-compressed by definition, so without it those files
+    cannot be opened at all - there is no fallback to write."""
+    try:
+        import brotli  # noqa: F401
+        return True
+    except ImportError:
+        try:
+            import brotlicffi  # noqa: F401
+            return True
+        except ImportError:
+            return False
+
+
+def woff2_to_ttf(path):
+    """Decompress a .woff2 into a cached .ttf Pillow can open. Needs brotli."""
+    os.makedirs(WOFF2_CACHE, exist_ok=True)
+    import hashlib
+    key = hashlib.sha1(os.path.abspath(path).encode("utf-8")).hexdigest()[:16]
+    out = os.path.join(WOFF2_CACHE, f"{key}.ttf")
+    if os.path.exists(out) and os.path.getmtime(out) >= os.path.getmtime(path):
+        return out
+    from fontTools.ttLib import TTFont
+    tt = TTFont(path)
+    tt.flavor = None
+    tt.save(out)
+    tt.close()
+    return out
 
 _STYLE_WEIGHT = {
     "thin": 100, "hairline": 100, "extralight": 200, "ultralight": 200, "light": 300,
@@ -82,14 +116,27 @@ def _scan_file(path):
 
 
 def build(dirs=None, verbose=True) -> list:
-    files = []
+    files, woff2 = [], []
     for d in (dirs or DIRS):
         if not d or not os.path.isdir(d):
             continue
         for root, _dirs, names in os.walk(d):
             for nm in names:
-                if nm.lower().endswith(EXTS):
+                low = nm.lower()
+                if low.endswith(EXTS):
                     files.append(os.path.join(root, nm))
+                elif low.endswith(WOFF2_EXT):
+                    woff2.append(os.path.join(root, nm))
+    if woff2:
+        if have_brotli():
+            for w in woff2:
+                try:
+                    files.append(woff2_to_ttf(w))
+                except Exception:
+                    pass
+        elif verbose:
+            print(f"  {len(woff2)} .woff2 faces skipped: `pip install brotli` to use them",
+                  flush=True)
     recs = []
     for i, f in enumerate(files):
         recs.extend(_scan_file(f))
@@ -101,7 +148,55 @@ def build(dirs=None, verbose=True) -> list:
     if verbose:
         fams = len({r["family"] for r in recs})
         print(f"indexed {len(recs)} faces in {fams} families -> {CACHE}", flush=True)
+        if woff2 and not have_brotli():
+            print(f"  ({len(woff2)} woff2 faces are still locked; `pip install brotli` unlocks them)",
+                  flush=True)
     return recs
+
+
+INSTANCE_CACHE = os.path.join(HOME, "instances")
+
+
+def static_instance(path, weight=400, index=0, axes=None):
+    """Pin a variable font to one weight and return a static .ttf.
+
+    Pillow renders a variable font at its default instance, which means a
+    family that ships as one variable file is stuck at Regular - no bold
+    headline, ever. fontTools can cut a static instance at any point on the
+    axis, so this does that once and caches it.
+    """
+    from fontTools.ttLib import TTFont
+    probe = TTFont(path, fontNumber=index if index else -1, lazy=True)
+    has_fvar = "fvar" in probe
+    if not has_fvar:
+        probe.close()
+        return path
+    avail = {a.axisTag: (a.minValue, a.defaultValue, a.maxValue) for a in probe["fvar"].axes}
+    probe.close()
+    loc = dict(axes or {})
+    if "wght" in avail:
+        lo, _d, hi = avail["wght"]
+        loc["wght"] = max(lo, min(hi, float(weight)))
+    if not loc:
+        return path
+
+    import hashlib
+    key = hashlib.sha1(
+        (os.path.abspath(path) + repr(sorted(loc.items()))).encode("utf-8")).hexdigest()[:16]
+    os.makedirs(INSTANCE_CACHE, exist_ok=True)
+    out = os.path.join(INSTANCE_CACHE, f"{key}.ttf")
+    if os.path.exists(out) and os.path.getmtime(out) >= os.path.getmtime(path):
+        return out
+    try:
+        from fontTools.varLib import instancer
+        tt = TTFont(path, fontNumber=index if index else -1)
+        inst = instancer.instantiateVariableFont(tt, loc, inplace=False, updateFontNames=False)
+        inst.save(out)
+        inst.close()
+        tt.close()
+        return out
+    except Exception:
+        return path
 
 
 _cache = None
